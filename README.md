@@ -34,7 +34,7 @@ pytest
 ## CI & Auto-Merge Setup
 
 - [CI workflow](.github/workflows/ci.yml): runs `ruff check`, `compileall`, and `pytest` on every push and pull request targeting `main`.
-- [Auto-merge workflow](.github/workflows/auto-merge.yml): enables squash auto-merge (`gh pr merge --auto --squash`) for `dependabot[bot]` PRs and same-repo PRs labeled `auto-merge`.
+- [Auto-merge workflow](.github/workflows/auto-merge.yml): runs after `CI` succeeds on a pull request and squash-merges non-draft same-repo PRs from Dependabot or carrying the `auto-merge` label.
 
 To activate auto-merge in GitHub repository settings:
 

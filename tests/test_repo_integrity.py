@@ -71,7 +71,7 @@ def test_github_workflows_and_dependabot_are_valid_yaml() -> None:
         (REPO_ROOT / ".github/workflows/auto-merge.yml").read_text(encoding="utf-8")
     )
     assert am_cfg["name"] == "Auto Merge"
-    assert "enable-auto-merge" in am_cfg["jobs"]
+    assert "auto-merge" in am_cfg["jobs"]
 
     dep_cfg = yaml.safe_load((REPO_ROOT / ".github/dependabot.yml").read_text(encoding="utf-8"))
     assert dep_cfg["version"] == 2
