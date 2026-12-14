@@ -1,39 +1,67 @@
 name: Auto Merge
 
 on:
-  pull_request_target:
+  workflow_run:
+    workflows: ["CI"]
     types:
-      - opened
-      - synchronize
-      - reopened
-      - ready_for_review
-      - labeled
+      - completed
 
 permissions:
   contents: write
   pull-requests: write
 
 jobs:
-  enable-auto-merge:
-    name: Enable PR auto-merge
+  auto-merge:
+    name: Auto-merge eligible PR
     runs-on: ubuntu-latest
     if: >-
-      !github.event.pull_request.draft &&
-      (
-        github.event.pull_request.user.login == 'dependabot[bot]' ||
-        (
-          github.event.pull_request.head.repo.full_name == github.repository &&
-          contains(github.event.pull_request.labels.*.name, 'auto-merge')
-        )
-      )
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success'
 
     steps:
-      - name: Enable GitHub auto-merge (squash)
+      - name: Merge eligible pull request
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_URL: ${{ github.event.pull_request.html_url }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBERS: ${{ join(github.event.workflow_run.pull_requests.*.number, ',') }}
         run: |
-          if ! gh pr merge --auto --squash "$PR_URL"; then
-            echo "::notice::Could not enable auto-merge automatically. Ensure 'Allow auto-merge' is enabled in Repository Settings -> General -> Pull Requests and branch protection requires the 'lint-and-test' check on main."
-            exit 1
+          set -euo pipefail
+
+          if [ -n "$PR_NUMBERS" ]; then
+            IFS=',' read -ra NUMBERS <<< "$PR_NUMBERS"
+          else
+            mapfile -t NUMBERS < <(
+              gh pr list --repo "$REPO" --state open --json number,headRefOid \
+                --jq ".[] | select(.headRefOid == \"$HEAD_SHA\") | .number"
+            )
           fi
+
+          if [ "${#NUMBERS[@]}" -eq 0 ]; then
+            echo "No matching open pull requests found for head SHA $HEAD_SHA."
+            exit 0
+          fi
+
+          for pr_number in "${NUMBERS[@]}"; do
+            pr_json=$(gh pr view "$pr_number" --repo "$REPO" \
+              --json url,state,isDraft,isCrossRepository,author,labels)
+
+            state=$(jq -r '.state' <<< "$pr_json")
+            is_draft=$(jq -r '.isDraft' <<< "$pr_json")
+            is_cross_repo=$(jq -r '.isCrossRepository' <<< "$pr_json")
+            author=$(jq -r '.author.login // ""' <<< "$pr_json")
+            has_label=$(jq -r '[.labels[].name] | index("auto-merge") != null' <<< "$pr_json")
+            pr_url=$(jq -r '.url' <<< "$pr_json")
+
+            if [ "$state" != "OPEN" ] || [ "$is_draft" = "true" ] || [ "$is_cross_repo" = "true" ]; then
+              echo "Skipping PR #$pr_number (state=$state, draft=$is_draft, cross_repo=$is_cross_repo)."
+              continue
+            fi
+
+            if [ "$author" = "dependabot" ] || [ "$author" = "app/dependabot" ] || [ "$author" = "dependabot[bot]" ] || [ "$has_label" = "true" ]; then
+              echo "Merging eligible PR #$pr_number ($pr_url)"
+              gh pr merge --auto --squash "$pr_url" || gh pr merge --squash "$pr_url"
+            else
+              echo "Skipping PR #$pr_number (author=$author, has_label=$has_label)."
+            fi
+          done
