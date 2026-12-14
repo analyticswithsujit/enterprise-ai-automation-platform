@@ -1,91 +1,132 @@
-import fitz
-import pytesseract
-from PIL import Image
-import io
-import faiss
+"""Text chunking and FAISS vector store utilities."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from typing import Any, Protocol
+
 import numpy as np
 
-from sentence_transformers import SentenceTransformer
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-print("STEP 1: Imports successful")
 
-# Tesseract path
-pytesseract.pytesseract.tesseract_cmd = r"C:\Users\AmitkumarSingh\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
+class EmbeddingModel(Protocol):
+    """Protocol for embedding models providing an encode method."""
 
-print("STEP 2: Tesseract configured")
+    def encode(self, sentences: list[str]) -> Any:
+        """Encode text strings into dense embedding vectors."""
 
-# Load embedding model
-embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
 
-print("STEP 3: Embedding model loaded")
+def chunk_text(text: str, *, min_length: int = 1) -> list[str]:
+    """Split raw document text into non-empty stripped line chunks."""
+    if not text:
+        return []
+    return [
+        line.strip()
+        for line in text.splitlines()
+        if len(line.strip()) >= min_length
+    ]
 
-# PDF path
-pdf_path = "sample_docs/invoice.pdf"
 
-# Open PDF
-doc = fitz.open(pdf_path)
+def load_embedding_model(model_name: str = "all-MiniLM-L6-v2") -> Any:
+    """Load the SentenceTransformer embedding model lazily."""
+    from sentence_transformers import SentenceTransformer
 
-print("STEP 4: PDF opened")
+    return SentenceTransformer(model_name)
 
-# Extract OCR text
-full_text = ""
 
-for page_num in range(len(doc)):
+def _to_float32_matrix(vectors: Any) -> np.ndarray:
+    """Normalize encoder output into a contiguous 2D float32 numpy array."""
+    arr = np.asarray(vectors, dtype="float32")
+    if arr.ndim == 1:
+        arr = arr.reshape(1, -1)
+    if arr.ndim != 2 or arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError("Embeddings must form a non-empty 2D matrix.")
+    return np.ascontiguousarray(arr)
 
-    page = doc.load_page(page_num)
 
-    pix = page.get_pixmap()
+class VectorStore:
+    """In-memory FAISS vector index paired with source text chunks."""
 
-    img_bytes = pix.tobytes("png")
+    def __init__(
+        self,
+        chunks: list[str],
+        embedding_model: EmbeddingModel,
+        index: Any,
+    ) -> None:
+        self.chunks = chunks
+        self.embedding_model = embedding_model
+        self.index = index
 
-    image = Image.open(io.BytesIO(img_bytes))
+    @classmethod
+    def from_chunks(
+        cls,
+        chunks: list[str],
+        embedding_model: EmbeddingModel,
+    ) -> VectorStore:
+        """Build a FAISS IndexFlatL2 vector store from non-empty text chunks."""
+        if not chunks:
+            raise ValueError("Cannot build vector store from empty chunks.")
 
-    text = pytesseract.image_to_string(image)
+        import faiss
 
-    full_text += text
+        embeddings = _to_float32_matrix(embedding_model.encode(chunks))
+        dimension = int(embeddings.shape[1])
+        index = faiss.IndexFlatL2(dimension)
+        index.add(embeddings)
+        return cls(chunks=list(chunks), embedding_model=embedding_model, index=index)
 
-print("STEP 5: OCR completed")
+    def search_with_scores(self, query: str, k: int = 5) -> list[tuple[str, float]]:
+        """Return up to k (chunk, L2_distance) matches for a query string."""
+        if not query or not query.strip():
+            raise ValueError("Search query cannot be empty.")
+        if k <= 0:
+            raise ValueError("k must be a positive integer.")
 
-# Split text into chunks
-chunks = full_text.split("\n")
+        top_k = min(k, len(self.chunks))
+        query_embedding = _to_float32_matrix(self.embedding_model.encode([query]))
+        distances, indices = self.index.search(query_embedding, top_k)
 
-# Remove empty chunks
-chunks = [chunk for chunk in chunks if chunk.strip() != ""]
+        results: list[tuple[str, float]] = []
+        seen: set[int] = set()
+        for distance, idx in zip(distances[0], indices[0]):
+            index_int = int(idx)
+            # FAISS pads unavailable neighbors with -1; guard bounds and duplicates.
+            if 0 <= index_int < len(self.chunks) and index_int not in seen:
+                seen.add(index_int)
+                results.append((self.chunks[index_int], float(distance)))
+        return results
 
-print(f"STEP 6: Total chunks = {len(chunks)}")
+    def search(self, query: str, k: int = 5) -> list[str]:
+        """Return up to k matching text chunks for a query string."""
+        return [chunk for chunk, _ in self.search_with_scores(query, k=k)]
 
-# Generate embeddings
-embeddings = embedding_model.encode(chunks)
 
-print("STEP 7: Embeddings generated")
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for building and querying a sample vector store."""
+    from src.ocr.pdf_processor import extract_text_from_pdf
 
-# Convert to numpy
-embeddings = np.array(embeddings).astype("float32")
+    args = argv if argv is not None else sys.argv[1:]
+    pdf_path = args[0] if args else "sample_docs/invoice.pdf"
+    query = args[1] if len(args) > 1 else "supplier pricing analysis"
 
-# Create FAISS index
-dimension = embeddings.shape[1]
+    full_text = extract_text_from_pdf(pdf_path)
+    chunks = chunk_text(full_text)
+    if not chunks:
+        raise RuntimeError(f"No readable text found in {pdf_path}")
 
-index = faiss.IndexFlatL2(dimension)
+    model = load_embedding_model()
+    store = VectorStore.from_chunks(chunks, model)
+    matches = store.search(query, k=3)
 
-# Add vectors
-index.add(embeddings)
+    print("\n========== SEARCH RESULTS ==========\n")
+    for chunk in matches:
+        print(chunk)
+        print("\n-----------------\n")
 
-print("STEP 8: FAISS index created")
 
-# Semantic search query
-query = "supplier pricing analysis"
-
-query_embedding = embedding_model.encode([query])
-
-query_embedding = np.array(query_embedding).astype("float32")
-
-# Search
-k = 3
-
-distances, indices = index.search(query_embedding, k)
-
-print("\n========== SEARCH RESULTS ==========\n")
-
-for idx in indices[0]:
-    print(chunks[idx])
-    print("\n-----------------\n")
+if __name__ == "__main__":
+    main()

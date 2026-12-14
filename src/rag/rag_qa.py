@@ -1,125 +1,90 @@
-import fitz
-import pytesseract
-from PIL import Image
-import io
-import faiss
-import numpy as np
+"""Retrieval-Augmented Generation (RAG) Q&A over PDF documents."""
 
-from sentence_transformers import SentenceTransformer
-from google import genai
-from dotenv import load_dotenv
-import os
+from __future__ import annotations
 
-# Load env variables
-load_dotenv()
+import sys
+from pathlib import Path
+from typing import Any
 
-# Gemini client
-client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-# Tesseract path
-pytesseract.pytesseract.tesseract_cmd = r"C:\Users\AmitkumarSingh\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
+from src.nlp.gemini_analyzer import DEFAULT_MODEL, get_gemini_client
+from src.ocr.pdf_processor import extract_text_from_pdf
+from src.rag.vector_store import VectorStore, chunk_text, load_embedding_model
 
-# Load embedding model
-embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
 
-print("Embedding Model Loaded")
+def build_rag_prompt(context: str, question: str) -> str:
+    """Build a context-grounded prompt for document Q&A."""
+    return f"""You are an AI fashion business analyst.
 
-# PDF path
-pdf_path = "sample_docs/invoice.pdf"
+Answer the user question ONLY using the retrieved document context.
 
-# Open PDF
-doc = fitz.open(pdf_path)
+Retrieved Context:
+{context}
 
-# Extract OCR text
-full_text = ""
+User Question:
+{question}
+"""
 
-for page_num in range(len(doc)):
 
-    page = doc.load_page(page_num)
+def answer_question(
+    question: str,
+    vector_store: VectorStore,
+    *,
+    client: Any | None = None,
+    k: int = 5,
+    model: str = DEFAULT_MODEL,
+) -> str:
+    """Retrieve relevant chunks and query Gemini for a grounded answer."""
+    cleaned_question = question.strip()
+    if not cleaned_question:
+        raise ValueError("Question cannot be empty.")
 
-    pix = page.get_pixmap()
+    matched_chunks = vector_store.search(cleaned_question, k=k)
+    if not matched_chunks:
+        return "No relevant context found in the uploaded document."
 
-    img_bytes = pix.tobytes("png")
+    retrieved_context = "\n".join(matched_chunks)
+    prompt = build_rag_prompt(retrieved_context, cleaned_question)
+    active_client = client or get_gemini_client()
+    response = active_client.models.generate_content(model=model, contents=prompt)
+    return (getattr(response, "text", None) or "").strip()
 
-    image = Image.open(io.BytesIO(img_bytes))
 
-    text = pytesseract.image_to_string(image)
+def run_cli_loop(pdf_path: str = "sample_docs/invoice.pdf") -> None:
+    """Start an interactive CLI Q&A session for a PDF document."""
+    full_text = extract_text_from_pdf(pdf_path)
+    chunks = chunk_text(full_text)
+    if not chunks:
+        raise RuntimeError(f"No readable text found in {pdf_path}")
 
-    full_text += text
+    embedding_model = load_embedding_model()
+    vector_store = VectorStore.from_chunks(chunks, embedding_model)
+    client = get_gemini_client()
+    print("FAISS Vector Store Ready")
 
-print("OCR Extraction Completed")
+    while True:
+        query = input("\nAsk Question About Document (type 'exit' to quit): ").strip()
+        if query.lower() == "exit":
+            print("AI Assistant Closed")
+            break
+        if not query:
+            print("Please enter a valid question.")
+            continue
 
-# Create chunks
-chunks = full_text.split("\n")
+        answer = answer_question(query, vector_store, client=client)
+        print("\n========== AI ANSWER ==========\n")
+        print(answer)
 
-chunks = [chunk for chunk in chunks if chunk.strip() != ""]
 
-print(f"Total Chunks: {len(chunks)}")
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for interactive RAG Q&A."""
+    args = argv if argv is not None else sys.argv[1:]
+    pdf_path = args[0] if args else "sample_docs/invoice.pdf"
+    run_cli_loop(pdf_path=pdf_path)
 
-# Generate embeddings
-embeddings = embedding_model.encode(chunks)
 
-embeddings = np.array(embeddings).astype("float32")
-
-# Create FAISS index
-dimension = embeddings.shape[1]
-
-index = faiss.IndexFlatL2(dimension)
-
-index.add(embeddings)
-
-print("FAISS Vector Store Ready")
-
-# Continuous AI chat loop
-while True:
-
-    # User input
-    query = input("\nAsk Question About Document (type 'exit' to quit): ")
-
-    # Exit condition
-    if query.lower() == "exit":
-        print("AI Assistant Closed")
-        break
-
-    # Convert query to embedding
-    query_embedding = embedding_model.encode([query])
-
-    query_embedding = np.array(query_embedding).astype("float32")
-
-    # Semantic search
-    k = 5
-
-    distances, indices = index.search(query_embedding, k)
-
-    # Retrieve context
-    retrieved_context = ""
-
-    for idx in indices[0]:
-        retrieved_context += chunks[idx] + "\n"
-
-    print("\nRetrieved Context Ready")
-
-    # Gemini RAG prompt
-    prompt = f"""
-    You are an AI fashion business analyst.
-
-    Answer the user question ONLY using the retrieved document context.
-
-    Retrieved Context:
-    {retrieved_context}
-
-    User Question:
-    {query}
-    """
-
-    # Gemini response
-    response = client.models.generate_content(
-        model="gemini-2.5-flash",
-        contents=prompt
-    )
-
-    print("\n========== AI ANSWER ==========\n")
-
-    print(response.text)
+if __name__ == "__main__":
+    main()

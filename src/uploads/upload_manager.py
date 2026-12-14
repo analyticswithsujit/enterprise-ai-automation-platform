@@ -1,28 +1,48 @@
-import boto3
+"""Document upload manager for S3 ingestion."""
+
+from __future__ import annotations
+
 import os
-from dotenv import load_dotenv
+import sys
+from pathlib import Path
+from typing import Any
 
-# Load environment variables
-load_dotenv()
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-# Create S3 client
-s3 = boto3.client(
-    "s3",
-    aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-    aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY")
-)
+from src.storage.s3_client import upload_file_to_s3
 
-# Local file path
-file_path = "sample_docs/invoice.pdf"
 
-# File name
-file_name = os.path.basename(file_path)
+def upload_pdf(
+    file_path: str | os.PathLike[str] = "sample_docs/invoice.pdf",
+    *,
+    prefix: str = "raw-data/pdfs",
+    bucket_name: str | None = None,
+    client: Any | None = None,
+) -> str:
+    """Validate and upload a local PDF document to S3."""
+    path = Path(file_path)
+    if path.suffix.lower() != ".pdf":
+        raise ValueError(f"Expected a .pdf file, got: {path.name}")
 
-# Upload to S3
-s3.upload_file(
-    file_path,
-    os.getenv("S3_BUCKET_NAME"),
-    f"raw-data/pdfs/{file_name}"
-)
+    clean_prefix = prefix.strip("/")
+    s3_key = f"{clean_prefix}/{path.name}" if clean_prefix else path.name
+    return upload_file_to_s3(
+        path,
+        s3_key,
+        bucket_name=bucket_name,
+        client=client,
+    )
 
-print(f"{file_name} uploaded successfully")
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint to upload a PDF document to S3."""
+    args = argv if argv is not None else sys.argv[1:]
+    file_path = args[0] if args else "sample_docs/invoice.pdf"
+    uri = upload_pdf(file_path)
+    print(f"{Path(file_path).name} uploaded successfully to {uri}")
+
+
+if __name__ == "__main__":
+    main()

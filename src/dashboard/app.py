@@ -1,163 +1,100 @@
+"""Streamlit dashboard for Fashion AI Document Intelligence."""
+
+from __future__ import annotations
+
+import hashlib
+import sys
+from pathlib import Path
+from typing import Any
+
 import streamlit as st
-import fitz
-import faiss
-import numpy as np
-import tempfile
-import os
-import io
-import pytesseract
 
-from PIL import Image
-from sentence_transformers import SentenceTransformer
-from google import genai
-from dotenv import load_dotenv
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-# Load environment variables
-load_dotenv()
+from src.nlp.gemini_analyzer import get_gemini_client
+from src.ocr.pdf_processor import extract_text_from_bytes
+from src.rag.rag_qa import answer_question
+from src.rag.vector_store import VectorStore, chunk_text, load_embedding_model
 
-# Gemini client
-client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
 
-# Load embedding model
-embedding_model = SentenceTransformer('all-MiniLM-L6-v2')
+@st.cache_resource(show_spinner="Loading embedding model...")
+def get_cached_embedding_model() -> Any:
+    """Load and cache the SentenceTransformer embedding model across reruns."""
+    return load_embedding_model()
 
-# Streamlit config
-st.set_page_config(
-    page_title="Fashion AI Document Intelligence",
-    layout="wide"
-)
 
-# Title
-st.title("Fashion AI Document Intelligence Platform")
+def build_document_index(
+    pdf_bytes: bytes,
+    embedding_model: Any,
+) -> tuple[list[str], VectorStore]:
+    """Extract PDF text in memory, split into chunks, and build a VectorStore."""
+    full_text = extract_text_from_bytes(pdf_bytes, use_ocr_fallback=True)
+    chunks = chunk_text(full_text)
+    if not chunks:
+        raise ValueError("No readable text found in PDF.")
+    vector_store = VectorStore.from_chunks(chunks, embedding_model)
+    return chunks, vector_store
 
-# Sidebar
-st.sidebar.title("AI Business Copilot")
 
-# Upload section
-uploaded_file = st.file_uploader(
-    "Upload Fashion Business Document",
-    type=["pdf"]
-)
+def main() -> None:
+    """Render the Streamlit Fashion AI Document Intelligence application."""
+    st.set_page_config(
+        page_title="Fashion AI Document Intelligence",
+        layout="wide",
+    )
+    st.title("Fashion AI Document Intelligence Platform")
+    st.sidebar.title("AI Business Copilot")
 
-if uploaded_file is not None:
-
-    st.success("PDF Uploaded Successfully")
-
-    # Save temp PDF
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
-        tmp_file.write(uploaded_file.read())
-        pdf_path = tmp_file.name
-
-    # Open PDF
-    doc = fitz.open(pdf_path)
-
-    full_text = ""
-
-    # STEP 1 → Direct text extraction
-    with st.spinner("Extracting Text From PDF..."):
-
-        for page in doc:
-            text = page.get_text()
-
-            if text.strip():
-                full_text += text
-
-    # STEP 2 → OCR fallback
-    if full_text.strip() == "":
-
-        st.warning("Scanned PDF detected. Using OCR extraction...")
-
-        for page in doc:
-
-            pix = page.get_pixmap()
-
-            img_bytes = pix.tobytes("png")
-
-            image = Image.open(io.BytesIO(img_bytes))
-
-            text = pytesseract.image_to_string(image)
-
-            full_text += text
-
-    st.success("Text Extraction Completed")
-
-    # Create chunks
-    chunks = full_text.split("\n")
-
-    chunks = [chunk for chunk in chunks if chunk.strip() != ""]
-
-    st.info(f"Total Text Chunks: {len(chunks)}")
-
-    # Prevent empty PDF crash
-    if len(chunks) == 0:
-        st.error("No readable text found in PDF.")
-        st.stop()
-
-    # Generate embeddings
-    with st.spinner("Generating Embeddings..."):
-
-        embeddings = embedding_model.encode(chunks)
-
-        embeddings = np.array(embeddings).astype("float32")
-
-    # Create vector DB
-    dimension = embeddings.shape[1]
-
-    index = faiss.IndexFlatL2(dimension)
-
-    index.add(embeddings)
-
-    st.success("Vector Database Created")
-
-    # Question section
-    st.subheader("Ask Questions About Document")
-
-    user_question = st.text_input(
-        "Enter your business question"
+    uploaded_file = st.file_uploader(
+        "Upload Fashion Business Document",
+        type=["pdf"],
     )
 
-    if user_question:
+    if uploaded_file is None:
+        return
 
-        with st.spinner("Analyzing Document..."):
+    st.success("PDF Uploaded Successfully")
+    pdf_bytes = uploaded_file.getvalue()
+    file_digest = hashlib.sha256(pdf_bytes).hexdigest()
 
-            # Query embedding
-            query_embedding = embedding_model.encode([user_question])
+    if st.session_state.get("doc_digest") != file_digest:
+        try:
+            with st.spinner("Extracting text and building vector database..."):
+                embedding_model = get_cached_embedding_model()
+                chunks, vector_store = build_document_index(pdf_bytes, embedding_model)
+        except (ValueError, RuntimeError) as exc:
+            for key in ("doc_digest", "doc_chunks", "vector_store"):
+                st.session_state.pop(key, None)
+            st.error(str(exc))
+            st.stop()
+            return
 
-            query_embedding = np.array(query_embedding).astype("float32")
+        st.session_state["doc_digest"] = file_digest
+        st.session_state["doc_chunks"] = chunks
+        st.session_state["vector_store"] = vector_store
 
-            # Search
-            k = 5
+    chunks = st.session_state["doc_chunks"]
+    vector_store = st.session_state["vector_store"]
+    st.info(f"Total Text Chunks: {len(chunks)}")
+    st.success("Vector Database Ready")
 
-            distances, indices = index.search(query_embedding, k)
+    st.subheader("Ask Questions About Document")
+    user_question = st.text_input("Enter your business question")
 
-            # Context retrieval
-            retrieved_context = ""
+    if user_question and user_question.strip():
+        try:
+            client = get_gemini_client()
+            with st.spinner("Analyzing Document..."):
+                answer = answer_question(user_question, vector_store, client=client)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
 
-            for idx in indices[0]:
-                retrieved_context += chunks[idx] + "\n"
-
-            # Prompt
-            prompt = f"""
-            You are an AI fashion business analyst.
-
-            Answer ONLY from document context.
-
-            Document Context:
-            {retrieved_context}
-
-            User Question:
-            {user_question}
-            """
-
-            # Gemini response
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt
-            )
-
-        # Show answer
         st.subheader("AI Business Insight")
+        st.write(answer or "No response generated.")
 
-        st.write(response.text)
+
+if __name__ == "__main__":
+    main()
