@@ -92,7 +92,7 @@ class VectorStore:
 
         results: list[tuple[str, float]] = []
         seen: set[int] = set()
-        for distance, idx in zip(distances[0], indices[0]):
+        for distance, idx in zip(distances[0], indices[0], strict=True):
             index_int = int(idx)
             # FAISS pads unavailable neighbors with -1; guard bounds and duplicates.
             if 0 <= index_int < len(self.chunks) and index_int not in seen:

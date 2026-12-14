@@ -13,7 +13,7 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from src.ocr.pdf_processor import extract_text_from_pdf
+from src.ocr.pdf_processor import extract_text_from_pdf  # noqa: E402
 
 DEFAULT_MODEL = "gemini-2.5-flash"
 
