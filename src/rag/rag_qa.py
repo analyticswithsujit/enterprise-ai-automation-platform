@@ -12,7 +12,11 @@ if str(_REPO_ROOT) not in sys.path:
 
 from src.nlp.gemini_analyzer import DEFAULT_MODEL, get_gemini_client  # noqa: E402
 from src.ocr.pdf_processor import extract_text_from_pdf  # noqa: E402
-from src.rag.vector_store import VectorStore, chunk_text, load_embedding_model  # noqa: E402
+from src.rag.vector_store import (  # noqa: E402
+    VectorStore,
+    chunk_text_with_overlap,
+    load_embedding_model,
+)
 
 
 def build_rag_prompt(context: str, question: str) -> str:
@@ -29,6 +33,61 @@ User Question:
 """
 
 
+def retrieve_with_citations(
+    question: str,
+    vector_store: Any,
+    *,
+    k: int = 5,
+) -> list[dict[str, Any]]:
+    """Retrieve matching chunks paired with 1-based citation IDs and optional scores."""
+    cleaned_question = question.strip()
+    if not cleaned_question:
+        raise ValueError("Question cannot be empty.")
+
+    if hasattr(vector_store, "search_with_scores"):
+        matches: list[tuple[str, float | None]] = [
+            (chunk, float(score))
+            for chunk, score in vector_store.search_with_scores(cleaned_question, k=k)
+        ]
+    else:
+        matches = [(chunk, None) for chunk in vector_store.search(cleaned_question, k=k)]
+
+    return [
+        {
+            "chunk_id": idx + 1,
+            "score": score,
+            "text": chunk,
+        }
+        for idx, (chunk, score) in enumerate(matches)
+    ]
+
+
+def answer_question_with_citations(
+    question: str,
+    vector_store: Any,
+    *,
+    client: Any | None = None,
+    k: int = 5,
+    model: str = DEFAULT_MODEL,
+) -> dict[str, Any]:
+    """Retrieve relevant chunks, query Gemini, and return answer plus source citations."""
+    citations = retrieve_with_citations(question, vector_store, k=k)
+    if not citations:
+        return {
+            "answer": "No relevant context found in the uploaded document.",
+            "citations": [],
+        }
+
+    retrieved_context = "\n\n".join(
+        f"[Chunk {item['chunk_id']}]\n{item['text']}" for item in citations
+    )
+    prompt = build_rag_prompt(retrieved_context, question.strip())
+    active_client = client or get_gemini_client()
+    response = active_client.models.generate_content(model=model, contents=prompt)
+    answer_text = (getattr(response, "text", None) or "").strip()
+    return {"answer": answer_text, "citations": citations}
+
+
 def answer_question(
     question: str,
     vector_store: VectorStore,
@@ -38,25 +97,20 @@ def answer_question(
     model: str = DEFAULT_MODEL,
 ) -> str:
     """Retrieve relevant chunks and query Gemini for a grounded answer."""
-    cleaned_question = question.strip()
-    if not cleaned_question:
-        raise ValueError("Question cannot be empty.")
-
-    matched_chunks = vector_store.search(cleaned_question, k=k)
-    if not matched_chunks:
-        return "No relevant context found in the uploaded document."
-
-    retrieved_context = "\n".join(matched_chunks)
-    prompt = build_rag_prompt(retrieved_context, cleaned_question)
-    active_client = client or get_gemini_client()
-    response = active_client.models.generate_content(model=model, contents=prompt)
-    return (getattr(response, "text", None) or "").strip()
+    result = answer_question_with_citations(
+        question,
+        vector_store,
+        client=client,
+        k=k,
+        model=model,
+    )
+    return str(result["answer"])
 
 
 def run_cli_loop(pdf_path: str = "sample_docs/invoice.pdf") -> None:
     """Start an interactive CLI Q&A session for a PDF document."""
     full_text = extract_text_from_pdf(pdf_path)
-    chunks = chunk_text(full_text)
+    chunks = chunk_text_with_overlap(full_text)
     if not chunks:
         raise RuntimeError(f"No readable text found in {pdf_path}")
 
@@ -74,9 +128,13 @@ def run_cli_loop(pdf_path: str = "sample_docs/invoice.pdf") -> None:
             print("Please enter a valid question.")
             continue
 
-        answer = answer_question(query, vector_store, client=client)
+        result = answer_question_with_citations(query, vector_store, client=client)
         print("\n========== AI ANSWER ==========\n")
-        print(answer)
+        print(result["answer"])
+        if result["citations"]:
+            print("\n---------- CITATIONS ----------")
+            for citation in result["citations"]:
+                print(f"[Chunk {citation['chunk_id']}] {citation['text']}")
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -50,6 +50,8 @@ def test_no_hardcoded_user_tesseract_paths_in_src() -> None:
         "src.rag.vector_store",
         "src.nlp.gemini_analyzer",
         "src.rag.rag_qa",
+        "src.rag.eval_retrieval",
+        "src.agent.router",
         "src.storage.s3_client",
         "src.uploads.upload_manager",
         "src.mcp.mcp_client",

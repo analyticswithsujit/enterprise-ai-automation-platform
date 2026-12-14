@@ -1,0 +1,62 @@
+[
+  {
+    "id": "q1_revenue",
+    "question": "What was Apex Logistics consolidated revenue and YoY growth in Q1 2026?",
+    "expected_phrases": ["148.5 million", "8.4%"],
+    "expected_answer": "$148.5 million, representing an 8.4% YoY increase."
+  },
+  {
+    "id": "q2_ebitda_margin",
+    "question": "What was the EBITDA margin in Q1 2026?",
+    "expected_phrases": ["EBITDA MARGIN", "14.2%"],
+    "expected_answer": "14.2% (+1.2% / 120 bps)."
+  },
+  {
+    "id": "q3_otd",
+    "question": "What was the On-Time Delivery rate in Q1 2026?",
+    "expected_phrases": ["ON-TIME DELIVERY", "98.4%"],
+    "expected_answer": "98.4% (+0.6% vs Q4)."
+  },
+  {
+    "id": "q4_contract_logistics",
+    "question": "What drove Contract Logistics and Brokerage variance of +19.2%?",
+    "expected_phrases": ["Contract Logistics", "Fortune 500"],
+    "expected_answer": "Onboarding of 3 enterprise Fortune 500 retail accounts (+19.2%, $47.1M)."
+  },
+  {
+    "id": "q5_ocean_freight",
+    "question": "Why did Ocean Freight Infrastructure revenue decline by 4.1%?",
+    "expected_phrases": ["Ocean Freight", "Port congestion"],
+    "expected_answer": "Port congestion and temporary structural equipment imbalances in APAC ports."
+  },
+  {
+    "id": "q6_air_freight",
+    "question": "What drove Air Freight Forwarding growth in Q1 2026?",
+    "expected_phrases": ["Air Freight Forwarding", "high-tech component demand"],
+    "expected_answer": "Surge in high-tech component demand and cross-border e-commerce lanes (+14.7%)."
+  },
+  {
+    "id": "q7_west_coast_reroute",
+    "question": "How much inbound volume did Apex reroute through West Coast gateways and how many delay days were mitigated?",
+    "expected_phrases": ["14%", "4.2 days"],
+    "expected_answer": "Rerouted 14% of North American inbound volume, mitigating average port delays by 4.2 days."
+  },
+  {
+    "id": "q8_apexflow",
+    "question": "What impact did Project ApexFlow have on empty backhaul miles?",
+    "expected_phrases": ["ApexFlow", "6.8%"],
+    "expected_answer": "6.8% decrease in empty backhaul miles across the domestic dry-van fleet."
+  },
+  {
+    "id": "q9_sustainability",
+    "question": "How many electric delivery vehicles were integrated and how much SAF was sourced?",
+    "expected_phrases": ["45 medium-duty electric", "1.5 million gallons"],
+    "expected_answer": "45 medium-duty electric vehicles (11% scope 1 cut) and MOU for 1.5 million gallons of SAF."
+  },
+  {
+    "id": "q10_guidance_capex",
+    "question": "What is the full-year revenue growth guidance and CapEx limit?",
+    "expected_phrases": ["7.5% to 9.0%", "18.5 million"],
+    "expected_answer": "7.5% to 9.0% revenue growth guidance with CapEx capped at $18.5 million."
+  }
+]

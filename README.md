@@ -23,6 +23,12 @@ Run the Streamlit dashboard:
 streamlit run src/dashboard/app.py
 ```
 
+Run the 10-question retrieval evaluation (offline TF-IDF baseline vs. overlap chunking):
+
+```bash
+python src/rag/eval_retrieval.py --offline --compare
+```
+
 ## Testing & Linting
 
 ```bash
