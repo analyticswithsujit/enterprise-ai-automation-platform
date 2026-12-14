@@ -13,10 +13,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from src.nlp.gemini_analyzer import get_gemini_client
-from src.ocr.pdf_processor import extract_text_from_bytes
-from src.rag.rag_qa import answer_question
-from src.rag.vector_store import VectorStore, chunk_text, load_embedding_model
+from src.nlp.gemini_analyzer import get_gemini_client  # noqa: E402
+from src.ocr.pdf_processor import extract_text_from_bytes  # noqa: E402
+from src.rag.rag_qa import answer_question  # noqa: E402
+from src.rag.vector_store import VectorStore, chunk_text, load_embedding_model  # noqa: E402
 
 
 @st.cache_resource(show_spinner="Loading embedding model...")
