@@ -1,50 +1,43 @@
-from google import genai
-from dotenv import load_dotenv
+"""Gemini-powered business document analysis."""
+
+from __future__ import annotations
+
 import os
-import fitz
-import pytesseract
-from PIL import Image
-import io
+import sys
+from pathlib import Path
+from typing import Any
 
-# Load environment variables
-load_dotenv()
+from dotenv import load_dotenv
 
-# Configure Gemini API
-client = genai.Client(
-    api_key=os.getenv("GEMINI_API_KEY")
-)
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
-# Tesseract OCR path
-pytesseract.pytesseract.tesseract_cmd = r"C:\Users\AmitkumarSingh\AppData\Local\Programs\Tesseract-OCR\tesseract.exe"
+from src.ocr.pdf_processor import extract_text_from_pdf
 
-# PDF file path
-pdf_path = "sample_docs/invoice.pdf"
+DEFAULT_MODEL = "gemini-2.5-flash"
 
-# Open PDF
-doc = fitz.open(pdf_path)
 
-# Extract OCR text
-full_text = ""
+def get_gemini_client(api_key: str | None = None) -> Any:
+    """Create an authenticated Gemini API client."""
+    load_dotenv()
+    resolved_key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
+    if not resolved_key:
+        raise ValueError(
+            "GEMINI_API_KEY is not configured. Set it in your environment or .env file."
+        )
 
-for page_num in range(len(doc)):
+    from google import genai
 
-    page = doc.load_page(page_num)
+    return genai.Client(api_key=resolved_key)
 
-    pix = page.get_pixmap()
 
-    img_bytes = pix.tobytes("png")
+def build_analysis_prompt(document_text: str) -> str:
+    """Construct the structured fashion business analysis prompt."""
+    if not document_text or not document_text.strip():
+        raise ValueError("Cannot analyze an empty document.")
 
-    image = Image.open(io.BytesIO(img_bytes))
-
-    text = pytesseract.image_to_string(image)
-
-    full_text += text
-
-print("OCR Extraction Completed")
-
-# Gemini business analysis prompt
-prompt = f"""
-You are an AI fashion business analyst.
+    return f"""You are an AI fashion business analyst.
 
 Analyze this document and provide:
 
@@ -57,15 +50,42 @@ Analyze this document and provide:
 7. Strategic Recommendations
 
 Document Content:
-{full_text}
+{document_text}
 """
 
-# Gemini analysis
-response = client.models.generate_content(
-    model="gemini-2.5-flash",
-    contents=prompt
-)
 
-print("\n========== GEMINI BUSINESS ANALYSIS ==========\n")
+def analyze_document(
+    document_text: str,
+    *,
+    client: Any | None = None,
+    model: str = DEFAULT_MODEL,
+) -> str:
+    """Generate a structured business analysis for extracted document text."""
+    prompt = build_analysis_prompt(document_text)
+    active_client = client or get_gemini_client()
+    response = active_client.models.generate_content(model=model, contents=prompt)
+    return (getattr(response, "text", None) or "").strip()
 
-print(response.text)
+
+def analyze_pdf(
+    pdf_path: str | os.PathLike[str],
+    *,
+    client: Any | None = None,
+    model: str = DEFAULT_MODEL,
+) -> str:
+    """Extract text from a PDF and run Gemini business analysis."""
+    full_text = extract_text_from_pdf(pdf_path)
+    return analyze_document(full_text, client=client, model=model)
+
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint for running business analysis on a PDF."""
+    args = argv if argv is not None else sys.argv[1:]
+    pdf_path = args[0] if args else "sample_docs/invoice.pdf"
+    analysis = analyze_pdf(pdf_path)
+    print("\n========== GEMINI BUSINESS ANALYSIS ==========\n")
+    print(analysis)
+
+
+if __name__ == "__main__":
+    main()

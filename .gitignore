@@ -6,3 +6,7 @@ data/faiss_index/
 data/raw/
 .DS_Store
 .vscode/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
