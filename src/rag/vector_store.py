@@ -31,6 +31,37 @@ def chunk_text(text: str, *, min_length: int = 1) -> list[str]:
     ]
 
 
+def chunk_text_with_overlap(
+    text: str,
+    *,
+    chunk_size: int = 450,
+    overlap: int = 100,
+) -> list[str]:
+    """Split normalized document text into overlapping fixed-size character chunks."""
+    if chunk_size <= 0:
+        raise ValueError("chunk_size must be a positive integer.")
+    if overlap < 0 or overlap >= chunk_size:
+        raise ValueError("overlap must be >= 0 and strictly less than chunk_size.")
+    if not text or not text.strip():
+        return []
+
+    normalized = " ".join(line.strip() for line in text.splitlines() if line.strip())
+    if not normalized:
+        return []
+    if len(normalized) <= chunk_size:
+        return [normalized]
+
+    step = chunk_size - overlap
+    chunks: list[str] = []
+    for start in range(0, len(normalized), step):
+        piece = normalized[start : start + chunk_size].strip()
+        if piece:
+            chunks.append(piece)
+        if start + chunk_size >= len(normalized):
+            break
+    return chunks
+
+
 def load_embedding_model(model_name: str = "all-MiniLM-L6-v2") -> Any:
     """Load the SentenceTransformer embedding model lazily."""
     from sentence_transformers import SentenceTransformer

@@ -15,8 +15,12 @@ if str(_REPO_ROOT) not in sys.path:
 
 from src.nlp.gemini_analyzer import get_gemini_client  # noqa: E402
 from src.ocr.pdf_processor import extract_text_from_bytes  # noqa: E402
-from src.rag.rag_qa import answer_question  # noqa: E402
-from src.rag.vector_store import VectorStore, chunk_text, load_embedding_model  # noqa: E402
+from src.rag.rag_qa import answer_question, retrieve_with_citations  # noqa: E402
+from src.rag.vector_store import (  # noqa: E402
+    VectorStore,
+    chunk_text_with_overlap,
+    load_embedding_model,
+)
 
 
 @st.cache_resource(show_spinner="Loading embedding model...")
@@ -29,9 +33,9 @@ def build_document_index(
     pdf_bytes: bytes,
     embedding_model: Any,
 ) -> tuple[list[str], VectorStore]:
-    """Extract PDF text in memory, split into chunks, and build a VectorStore."""
+    """Extract PDF text in memory, split into overlapping chunks, and build a VectorStore."""
     full_text = extract_text_from_bytes(pdf_bytes, use_ocr_fallback=True)
-    chunks = chunk_text(full_text)
+    chunks = chunk_text_with_overlap(full_text)
     if not chunks:
         raise ValueError("No readable text found in PDF.")
     vector_store = VectorStore.from_chunks(chunks, embedding_model)
@@ -94,6 +98,13 @@ def main() -> None:
 
         st.subheader("AI Business Insight")
         st.write(answer or "No response generated.")
+
+        if hasattr(vector_store, "search_with_scores") or hasattr(vector_store, "search"):
+            citations = retrieve_with_citations(user_question, vector_store)
+            if citations:
+                st.subheader("Source Citations")
+                for citation in citations:
+                    st.write(f"[Chunk {citation['chunk_id']}] {citation['text']}")
 
 
 if __name__ == "__main__":
