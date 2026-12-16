@@ -1,4 +1,4 @@
-# Fashion AI Document Intelligence
+# Enterprise AI Automation Platform
 
 AI-powered PDF document intelligence platform using PyMuPDF, Tesseract OCR fallback, SentenceTransformers + FAISS vector search, Google Gemini analysis/RAG Q&A, AWS S3 storage, and a Streamlit dashboard.
 
