@@ -42,7 +42,7 @@ PyYAML==6.0.3
 regex==2026.5.9
 requests==2.34.1
 rich==15.0.0
-safetensors==0.7.0
+safetensors==0.8.0
 scikit-learn==1.8.0
 scipy==1.18.1
 sentence-transformers==6.3.0
