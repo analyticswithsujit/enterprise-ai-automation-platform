@@ -63,5 +63,5 @@ urllib3==2.7.0
 websockets==17.4
 torchvision
 streamlit>=1.69.0
-boto3>=1.34.0
+boto3>=1.45.8
 langgraph>=1.3.6
